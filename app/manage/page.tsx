@@ -657,6 +657,7 @@ function Editor({
     [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null),
     [coverFor, setCoverFor] = useState<string | null>(null),
     [coverUploading, setCoverUploading] = useState(false),
+    [coverSource, setCoverSource] = useState<"frames" | "photos">("frames"),
     [coverDraft, setCoverDraft] = useState<{ url: string; position: string; zoom: number } | null>(null),
     [galleryFraming, setGalleryFraming] = useState<{ field: "computerCoverUrl" | "phoneCoverUrl"; url: string; saveUrl?: string; position: string; zoom: number } | null>(null),
     [galleryCoverFor, setGalleryCoverFor] = useState<
@@ -2008,49 +2009,68 @@ function Editor({
             </section>
           </div>
         )}
-        {coverFor && !coverDraft && (
-          <div className="cover-picker" onClick={() => setCoverFor(null)}>
-            <section onClick={(event) => event.stopPropagation()}>
-              <div>
+        {coverFor && !coverDraft && (() => {
+          const film = gallery.media.find((item) => item.id === coverFor),
+            photos = gallery.media.filter((item) => item.type === "photo" && item.url),
+            source = film?.playbackId ? coverSource : "photos";
+          return (
+            <div className="cover-picker" onClick={() => setCoverFor(null)}>
+              <section className="film-cover-picker" onClick={(event) => event.stopPropagation()}>
                 <div>
-                  <small>Film cover</small>
-                  <h2>Choose a photograph</h2>
+                  <div>
+                    <small>Film cover</small>
+                    <h2>{source === "frames" ? "Choose a frame" : "Choose a photograph"}</h2>
+                  </div>
+                  <button aria-label="Close" onClick={() => setCoverFor(null)}><GmIcon name="close" /></button>
                 </div>
-                <button aria-label="Close" onClick={() => setCoverFor(null)}><GmIcon name="close" /></button>
-              </div>
-              <label className="cover-upload cover-picker-upload">
-                <GmIcon name="upload" /> {coverUploading ? "Uploading…" : "Upload a new photo"}
-                <input hidden type="file" accept="image/*" disabled={coverUploading} onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = "";
-                  void uploadCoverPhoto(file, (url) => setCoverDraft({ url, position: "50% 50%", zoom: 1 }));
-                }} />
-              </label>
-              <p className="cover-picker-or">Or choose a photograph from this gallery</p>
-              <div className="cover-options">
-                {gallery.media
-                  .filter((item) => item.type === "photo" && item.url)
-                  .map((photo) => (
-                    <button
-                      key={photo.id}
-                      onClick={() => setCoverDraft({ url: photo.url!, position: "50% 50%", zoom: 1 })}
-                    >
-                      <img src={photo.url} alt={photo.alt} />
-                    </button>
-                  ))}
-              </div>
-              {!gallery.media.some(
-                (item) => item.type === "photo" && item.url,
-              ) && <p>Upload a photograph first, then choose it here.</p>}
-              <button
-                className="automatic-cover"
-                onClick={() => selectVideoCover(coverFor)}
-              >
-                Use automatic film thumbnail
-              </button>
-            </section>
-          </div>
-        )}
+                <div className="cover-source">
+                  {film?.playbackId && (
+                    <div className="gm-kind" role="tablist" aria-label="Cover source">
+                      <button role="tab" aria-selected={source === "frames"} className={source === "frames" ? "active" : ""} onClick={() => setCoverSource("frames")}>From the film</button>
+                      <button role="tab" aria-selected={source === "photos"} className={source === "photos" ? "active" : ""} onClick={() => setCoverSource("photos")}>Gallery photos</button>
+                    </div>
+                  )}
+                  <label className="cover-upload cover-picker-upload">
+                    <GmIcon name="upload" /> {coverUploading ? "Uploading…" : "Upload a new photo"}
+                    <input hidden type="file" accept="image/*" disabled={coverUploading} onChange={(event) => {
+                      const file = event.currentTarget.files?.[0];
+                      event.currentTarget.value = "";
+                      void uploadCoverPhoto(file, (url) => setCoverDraft({ url, position: "50% 50%", zoom: 1 }));
+                    }} />
+                  </label>
+                </div>
+                {source === "frames" && film?.playbackId ? (
+                  <FramePicker
+                    key={film.id}
+                    playbackId={film.playbackId}
+                    onPick={(url) => setCoverDraft({ url, position: "50% 50%", zoom: 1 })}
+                  />
+                ) : photos.length ? (
+                  <div className="cover-options">
+                    {photos.map((photo) => (
+                      <button
+                        key={photo.id}
+                        onClick={() => setCoverDraft({ url: photo.url!, position: "50% 50%", zoom: 1 })}
+                      >
+                        <img src={photo.url} alt={photo.alt} />
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="cover-picker-empty">
+                    No photographs in this gallery yet. Upload a new photo{film?.playbackId ? " or choose a frame from the film" : ""}.
+                  </p>
+                )}
+                <button
+                  className="automatic-cover"
+                  onClick={() => selectVideoCover(coverFor)}
+                >
+                  Use automatic film thumbnail
+                </button>
+              </section>
+            </div>
+          );
+        })()}
         {galleryFraming && (
           <div className="cover-picker" onClick={() => setGalleryFraming(null)}>
             <section className="cover-framing" onClick={(event) => event.stopPropagation()}>
@@ -2115,7 +2135,7 @@ function Editor({
                   });
                 }} />
               </label>
-              <p className="cover-picker-or">Or choose a photograph from this gallery</p>
+              {coverCandidates.length > 0 && <p className="cover-picker-or">Or choose a photograph from this gallery</p>}
               <div className="cover-options">
                 {coverCandidates.map((candidate) => (
                   <button
@@ -2208,6 +2228,96 @@ function framed(position?: string, zoom?: number): CSSProperties | undefined {
 }
 
 const MAX_ZOOM = 3;
+
+// Pick a still from a Mux film: scrub to any moment, or jump with the frame strip.
+// Mux renders the still at full resolution (image.mux.com, public playback IDs).
+type Storyboard = { duration: number; tile_width: number; tile_height: number; tiles: { start: number }[] };
+const muxStill = (playbackId: string, time: number, width?: number) =>
+  `https://image.mux.com/${playbackId}/thumbnail.jpg?time=${time.toFixed(2)}${width ? `&width=${width}` : ""}`;
+const clock = (seconds: number) =>
+  `${Math.floor(seconds / 60)}:${(seconds % 60).toFixed(1).padStart(4, "0")}`;
+function FramePicker({ playbackId, onPick }: { playbackId: string; onPick: (url: string) => void }) {
+  const [board, setBoard] = useState<Storyboard | null>(null),
+    [failed, setFailed] = useState(false),
+    [time, setTime] = useState(0),
+    [shown, setShown] = useState(0),
+    [loading, setLoading] = useState(true);
+  useEffect(() => {
+    let stopped = false;
+    fetch(`https://image.mux.com/${playbackId}/storyboard.json`)
+      .then((response) => (response.ok ? response.json() : Promise.reject()))
+      .then((value: Storyboard) => {
+        if (stopped) return;
+        setBoard(value);
+        const start = Math.min(value.duration / 3, 5);
+        setTime(start);
+        setShown(start);
+      })
+      .catch(() => !stopped && setFailed(true));
+    return () => {
+      stopped = true;
+    };
+  }, [playbackId]);
+  // Fetch a new still only once scrubbing pauses.
+  useEffect(() => {
+    const timer = window.setTimeout(() => setShown(time), 140);
+    return () => window.clearTimeout(timer);
+  }, [time]);
+  if (failed) return <p className="cover-picker-empty">This film&apos;s frames are not available yet. Try again once it has finished processing.</p>;
+  if (!board) return <p className="cover-picker-empty">Loading the film&apos;s frames…</p>;
+  const duration = board.duration,
+    step = 1 / 25,
+    strip = Array.from({ length: 10 }, (_, index) => (duration * (index + 0.5)) / 10),
+    move = (value: number) => setTime(Math.min(Math.max(value, 0), Math.max(duration - 0.05, 0)));
+  return (
+    <div className="frame-picker">
+      <div className="frame-stage" style={{ aspectRatio: `${board.tile_width} / ${board.tile_height}` }}>
+        <img
+          src={muxStill(playbackId, shown, 1280)}
+          alt={`Frame at ${clock(shown)}`}
+          onLoad={() => setLoading(false)}
+          onLoadStart={() => setLoading(true)}
+          className={loading ? "is-loading" : ""}
+        />
+      </div>
+      <div className="frame-strip">
+        {strip.map((at) => (
+          <button
+            key={at}
+            className={Math.abs(at - time) < duration / 20 ? "active" : ""}
+            onClick={() => {
+              setLoading(true);
+              move(at);
+            }}
+          >
+            <img src={muxStill(playbackId, at, 240)} alt={`Frame at ${clock(at)}`} loading="lazy" />
+          </button>
+        ))}
+      </div>
+      <div className="frame-scrub">
+        <button aria-label="Previous frame" onClick={() => move(time - step)}>‹</button>
+        <input
+          type="range"
+          min={0}
+          max={duration}
+          step={step}
+          value={time}
+          aria-label="Moment in the film"
+          onChange={(event) => {
+            setLoading(true);
+            move(Number(event.target.value));
+          }}
+        />
+        <button aria-label="Next frame" onClick={() => move(time + step)}>›</button>
+        <output>{clock(time)}</output>
+      </div>
+      <div className="frame-actions">
+        <span>Drag the slider or use ‹ › to fine-tune, one frame at a time</span>
+        <button className="is-primary" onClick={() => onPick(muxStill(playbackId, time, 1600))}>Use this frame</button>
+      </div>
+    </div>
+  );
+}
 
 // Drag the photo to choose what stays in frame; scroll, pinch or the slider to
 // zoom. `aspect` is the shape the client sees: film cards are 1.626:1, gallery

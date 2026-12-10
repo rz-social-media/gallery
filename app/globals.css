@@ -4568,3 +4568,33 @@ main.is-omni :is(h1, h2, h3, p, small, strong, span, button, a, em, i) {
 .gm .cover-picker .cover-picker-upload { display: inline-flex; align-items: center; gap: .5rem; flex: none; align-self: flex-start; margin: 1.1rem clamp(1.3rem, 3vw, 2.4rem) 0; padding: .7rem 1.2rem; font-size: .8rem; font-weight: 600; cursor: pointer; transition: background 160ms ease, border-color 160ms ease; }
 .gm .cover-picker .cover-picker-upload:hover { background: #fff; border-color: #8b5a60; }
 .gm .cover-picker .cover-picker-or { flex: none; margin: 0; padding: .9rem clamp(1.3rem, 3vw, 2.4rem) .2rem; color: #7a6d62; font-size: .74rem; letter-spacing: .02em; }
+
+/* Film cover picker: frames from the film or gallery photos */
+.cover-picker > section.film-cover-picker { max-width: 980px; }
+.cover-picker .cover-source { flex: none; display: flex; align-items: center; justify-content: space-between; gap: .8rem; flex-wrap: wrap; padding: 1.1rem clamp(1.3rem, 3vw, 2.4rem) 0; }
+.gm .cover-picker .cover-source .gm-kind { margin: 0; }
+.gm .cover-picker .cover-source .gm-kind button { width: auto; height: auto; min-width: 128px; padding: .55rem 1rem; }
+.gm .cover-picker .cover-source .cover-picker-upload { margin: 0; }
+.cover-picker .cover-picker-empty { flex: none; margin: 0; padding: 2.2rem clamp(1.3rem, 3vw, 2.4rem); color: #7a6d62; font-size: .9rem; }
+.frame-picker { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 1rem; padding: 1.25rem clamp(1.3rem, 3vw, 2.4rem) .4rem; }
+.frame-stage { flex: none; align-self: center; height: clamp(160px, calc(100svh - 540px), 440px); max-width: 100%; border-radius: 12px; overflow: hidden; background: #1c1714; }
+.frame-stage img { display: block; width: 100%; height: 100%; object-fit: contain; transition: opacity 180ms ease; }
+.frame-stage img.is-loading { opacity: .55; }
+.frame-scrub { flex: none; display: flex; align-items: center; gap: .6rem; }
+.frame-scrub input { flex: 1; min-width: 0; accent-color: rgb(75, 11, 16); }
+.gm .frame-scrub button { flex: none; width: 34px; height: 34px; padding: 0; border: 1px solid #ddd2c5; border-radius: 50%; background: #fff; color: #3a332d; font-size: 1.1rem; line-height: 1; }
+.gm .frame-scrub button:hover { border-color: #8b5a60; }
+.frame-scrub output { flex: none; min-width: 4.2em; text-align: right; color: #4b423a; font-size: .78rem; font-variant-numeric: tabular-nums; }
+.frame-strip { flex: none; display: grid; grid-template-columns: repeat(10, minmax(0, 1fr)); gap: .4rem; }
+.gm .frame-strip button { display: block; padding: 0; height: 64px; border: 2px solid transparent; border-radius: 8px; overflow: hidden; background: #1c1714; opacity: .72; transition: opacity 160ms ease, border-color 160ms ease; }
+.gm .frame-strip button:hover { opacity: 1; }
+.gm .frame-strip button.active { opacity: 1; border-color: rgb(75, 11, 16); }
+.frame-strip img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.frame-actions { position: sticky; bottom: 0; z-index: 1; margin: 0 -.2rem; padding: .7rem .2rem .9rem; background: #fffdf8; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
+.frame-actions span { color: #7a6d62; font-size: .74rem; }
+.gm .frame-actions .is-primary { padding: .7rem 1.4rem; border-radius: 999px; border: 1px solid rgb(75, 11, 16); background: rgb(75, 11, 16); color: #fffdf8; font-weight: 600; }
+.gm .frame-actions .is-primary:hover { background: #6a1820; }
+@media (max-width: 640px) {
+  .frame-strip { grid-template-columns: repeat(5, minmax(0, 1fr)); }
+  .frame-stage { height: min(38svh, 360px); }
+}
