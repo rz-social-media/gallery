@@ -656,6 +656,7 @@ function Editor({
     [picked, setPicked] = useState<string[]>([]),
     [marquee, setMarquee] = useState<{ left: number; top: number; width: number; height: number } | null>(null),
     [coverFor, setCoverFor] = useState<string | null>(null),
+    [coverUploading, setCoverUploading] = useState(false),
     [coverDraft, setCoverDraft] = useState<{ url: string; position: string; zoom: number } | null>(null),
     [galleryFraming, setGalleryFraming] = useState<{ field: "computerCoverUrl" | "phoneCoverUrl"; url: string; saveUrl?: string; position: string; zoom: number } | null>(null),
     [galleryCoverFor, setGalleryCoverFor] = useState<
@@ -1068,6 +1069,20 @@ function Editor({
     };
     window.addEventListener("mousemove", onMove);
     window.addEventListener("mouseup", onUp);
+  }
+  async function uploadCoverPhoto(file: File | undefined, use: (url: string) => void) {
+    if (!file || !file.type.startsWith("image/") || coverUploading) return;
+    if (!gallery.slug) return alert("Add the names first, then upload a cover.");
+    setCoverUploading(true);
+    try {
+      const web = await resize(file),
+        key = await signed(web, `${file.name}.cover.jpg`, "photo-web", gallery.slug, await fingerprint(web));
+      use(`${API}/media/${key}`);
+    } catch {
+      alert("Cover upload failed. Please try again.");
+    } finally {
+      setCoverUploading(false);
+    }
   }
   function selectVideoCover(videoId: string, posterUrl?: string, posterPosition?: string, posterZoom?: number) {
     const media = galleryRef.current.media.map((item) =>
@@ -2003,6 +2018,15 @@ function Editor({
                 </div>
                 <button aria-label="Close" onClick={() => setCoverFor(null)}><GmIcon name="close" /></button>
               </div>
+              <label className="cover-upload cover-picker-upload">
+                <GmIcon name="upload" /> {coverUploading ? "Uploading…" : "Upload a new photo"}
+                <input hidden type="file" accept="image/*" disabled={coverUploading} onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  void uploadCoverPhoto(file, (url) => setCoverDraft({ url, position: "50% 50%", zoom: 1 }));
+                }} />
+              </label>
+              <p className="cover-picker-or">Or choose a photograph from this gallery</p>
               <div className="cover-options">
                 {gallery.media
                   .filter((item) => item.type === "photo" && item.url)
@@ -2080,6 +2104,18 @@ function Editor({
                 </div>
                 <button aria-label="Close" onClick={() => setGalleryCoverFor(null)}><GmIcon name="close" /></button>
               </div>
+              <label className="cover-upload cover-picker-upload">
+                <GmIcon name="upload" /> {coverUploading ? "Uploading…" : "Upload a new photo"}
+                <input hidden type="file" accept="image/*" disabled={coverUploading} onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  void uploadCoverPhoto(file, (url) => {
+                    setGalleryFraming({ field: galleryCoverFor, url, saveUrl: url, position: "50% 50%", zoom: 1 });
+                    setGalleryCoverFor(null);
+                  });
+                }} />
+              </label>
+              <p className="cover-picker-or">Or choose a photograph from this gallery</p>
               <div className="cover-options">
                 {coverCandidates.map((candidate) => (
                   <button

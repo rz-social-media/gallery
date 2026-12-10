@@ -4563,3 +4563,8 @@ main.is-omni :is(h1, h2, h3, p, small, strong, span, button, a, em, i) {
 .gm .cover-picker .cover-zoom button:hover { border-color: rgb(75, 11, 16); color: rgb(75, 11, 16); }
 .cover-zoom input { flex: 1; min-width: 0; accent-color: rgb(75, 11, 16); }
 .cover-zoom output { width: 3.2em; color: #82766a; font-size: .72rem; font-variant-numeric: tabular-nums; text-align: right; }
+
+/* Cover pickers: upload a photo that is not in the gallery */
+.gm .cover-picker .cover-picker-upload { display: inline-flex; align-items: center; gap: .5rem; flex: none; align-self: flex-start; margin: 1.1rem clamp(1.3rem, 3vw, 2.4rem) 0; padding: .7rem 1.2rem; font-size: .8rem; font-weight: 600; cursor: pointer; transition: background 160ms ease, border-color 160ms ease; }
+.gm .cover-picker .cover-picker-upload:hover { background: #fff; border-color: #8b5a60; }
+.gm .cover-picker .cover-picker-or { flex: none; margin: 0; padding: .9rem clamp(1.3rem, 3vw, 2.4rem) .2rem; color: #7a6d62; font-size: .74rem; letter-spacing: .02em; }
