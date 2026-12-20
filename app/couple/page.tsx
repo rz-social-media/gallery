@@ -31,7 +31,20 @@ type Media = {
   originalKey: string;
   filename: string;
   raw?: boolean;
+  folderId?: string;
 };
+// Optional sub-folders (DAY 1, DAY 2…) shared by Films, Photography and Raw.
+// A section shows its folders only when two or more of them hold its files.
+type Folder = {
+  id: string;
+  name: string;
+  coverUrl?: string;
+  coverPosition?: string;
+  coverZoom?: number;
+  featuredVideoId?: string;
+};
+const folderSlug = (folder: Folder) =>
+  folder.name.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || folder.id;
 type Gallery = {
   slug: string;
   kind?: "wedding" | "business";
@@ -49,6 +62,7 @@ type Gallery = {
   computerCoverZoom?: number;
   phoneCoverZoom?: number;
   featuredVideoId?: string;
+  folders?: Folder[];
   media: Media[];
 };
 
@@ -56,6 +70,8 @@ export default function CoupleGallery() {
   const [gallery, setGallery] = useState<Gallery | null>(null);
   const [error, setError] = useState("");
   const [view, setView] = useState<View>("home");
+  const [folderKey, setFolderKey] = useState<string | null>(null);
+  const viewerCount = useRef(0);
   const [omniHint, setOmniHint] = useState(false);
   const [activeRawFilm, setActiveRawFilm] = useState<Media | null>(null);
   const [activePhoto, setActivePhoto] = useState<number | null>(null);
@@ -106,10 +122,14 @@ export default function CoupleGallery() {
     }
     setOmniHint(params.get("brand") === "omni" || document.documentElement.dataset.brand === "omni");
     setSharedPhotoIds((params.get("photos") || "").split(",").filter(Boolean).slice(0, 10));
-    const initialView = window.location.hash.replace("#", "");
+    const [initialView, initialFolder] = window.location.hash.replace("#", "").split("/");
     if (isView(initialView)) {
       window.history.replaceState({ view: "home" }, "", `${window.location.pathname}${window.location.search}`);
       window.history.pushState({ view: initialView }, "", `#${initialView}`);
+      if (initialFolder) {
+        window.history.pushState({ view: initialView }, "", `#${initialView}/${initialFolder}`);
+        setFolderKey(decodeURIComponent(initialFolder));
+      }
       setView(initialView);
     }
     if (!id) {
@@ -136,17 +156,16 @@ export default function CoupleGallery() {
   }, []);
   useEffect(() => {
     const onPopState = () => {
-      const next = window.location.hash.replace("#", "");
+      const [next, folder] = window.location.hash.replace("#", "").split("/");
       setView(isView(next) ? next : "home");
+      setFolderKey(isView(next) && folder ? decodeURIComponent(folder) : null);
     };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
   useEffect(() => {
     if (activePhoto === null || !gallery) return;
-    const photoCount = gallery.media.filter(
-      (item) => item.type === "photo" && item.url && Boolean(item.raw) === (view === "raw"),
-    ).length;
+    const photoCount = viewerCount.current;
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") setActivePhoto(null);
       if (event.key === "ArrowRight" || event.key === "ArrowDown")
@@ -203,19 +222,39 @@ export default function CoupleGallery() {
   const omniFonts = business && (
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Jost:wght@300;400;500;600&family=Heebo:wght@300;400;500&display=swap" />
   );
-  const allPhotos = gallery.media.filter((m) => m.type === "photo" && m.url && !m.raw);
+  const folders = (gallery.folders?.length ?? 0) >= 2 ? gallery.folders! : [];
+  const folderIds = new Set(folders.map((folder) => folder.id));
+  // With folders every file belongs to one; the manager won't publish otherwise.
+  const filed = (item: Media) => !folders.length || folderIds.has(item.folderId || "");
+  const everyPhoto = gallery.media.filter((m) => m.type === "photo" && m.url && !m.raw && filed(m));
+  const everyFilm = gallery.media.filter((m) => m.type === "video" && m.playbackId && !m.raw && filed(m));
+  const everyRaw = gallery.media.filter(
+    (m) => m.raw && ((m.type === "photo" && m.url) || (m.type === "video" && m.playbackId)) && filed(m),
+  );
+  const sectionMedia = view === "films" ? everyFilm : view === "raw" ? everyRaw : everyPhoto;
+  const sectionFolders =
+    view === "photos" && sharedPhotoIds.length
+      ? []
+      : folders.filter((folder) => sectionMedia.some((item) => item.folderId === folder.id));
+  // One folder with content in this section: show it directly, no folder page.
+  const activeFolder =
+    sectionFolders.find((folder) => folderSlug(folder) === folderKey) ||
+    (sectionFolders.length === 1 ? sectionFolders[0] : undefined);
+  const showFolders = sectionFolders.length >= 2 && !activeFolder;
+  const openedFolder = sectionFolders.length >= 2 ? activeFolder : undefined;
+  const inOpenFolder = (item: Media) => !openedFolder || item.folderId === openedFolder.id;
+  const allPhotos = everyPhoto.filter(inOpenFolder);
   const photos = sharedPhotoIds.length
     ? allPhotos.filter((photo) => sharedPhotoIds.includes(photo.id))
     : allPhotos;
-  const films = gallery.media.filter((m) => m.type === "video" && m.playbackId && !m.raw);
-  const rawMedia = gallery.media.filter(
-    (m) => m.raw && ((m.type === "photo" && m.url) || (m.type === "video" && m.playbackId)),
-  );
+  const films = everyFilm.filter(inOpenFolder);
+  const rawMedia = everyRaw.filter(inOpenFolder);
   const rawPhotos = rawMedia.filter((m) => m.type === "photo");
   // The photo viewer walks the gallery's photos, or only the raw photos on the Raw materials page.
   const viewerPhotos = view === "raw" ? rawPhotos : photos;
+  viewerCount.current = viewerPhotos.length;
   const featuredFilm =
-    films.find((film) => film.id === gallery.featuredVideoId) || films[0];
+    films.find((film) => film.id === (openedFolder?.featuredVideoId || gallery.featuredVideoId)) || films[0];
   const names = business ? gallery.title || "" : `${gallery.partnerOne} & ${gallery.partnerTwo}`;
   const automaticCover =
     photos[0]?.url ||
@@ -242,10 +281,13 @@ export default function CoupleGallery() {
   const sharedIdsSuffix = sharedPhotoIds.length
     ? `&ids=${encodeURIComponent(sharedPhotoIds.join(","))}`
     : "";
+  const folderSuffix = (type: string) =>
+    openedFolder && type !== "all" ? `&folder=${encodeURIComponent(openedFolder.id)}` : "";
   const downloadUrl = (type: "all" | "photos" | "videos" | "raw") =>
-    `${API}/api/galleries/${encodeURIComponent(gallery.slug)}/download?type=${type}${type === "photos" ? sharedIdsSuffix : ""}`;
+    `${API}/api/galleries/${encodeURIComponent(gallery.slug)}/download?type=${type}${type === "photos" ? sharedIdsSuffix : ""}${folderSuffix(type)}`;
   const mobileDownloadUrl = (type: "all" | "photos" | "videos" | "raw") =>
-    `${API}/api/galleries/${encodeURIComponent(gallery.slug)}/downloads?type=${type}${type === "photos" ? sharedIdsSuffix : ""}`;
+    `${API}/api/galleries/${encodeURIComponent(gallery.slug)}/downloads?type=${type}${type === "photos" ? sharedIdsSuffix : ""}${folderSuffix(type)}`;
+  const sectionDownload = (fallback: string) => (openedFolder ? `Download ${openedFolder.name}` : fallback);
   const startDownload = async (
     event: ReactMouseEvent<HTMLAnchorElement>,
     zipUrl: string,
@@ -377,8 +419,89 @@ export default function CoupleGallery() {
   };
   const openView = (next: Exclude<View, "home">) => {
     window.history.pushState({ view: next }, "", `#${next}`);
+    setFolderKey(null);
     setView(next);
   };
+  const openFolder = (folder: Folder, replace = false) => {
+    const hash = `#${view}/${folderSlug(folder)}`;
+    if (replace) window.history.replaceState({ view }, "", hash);
+    else window.history.pushState({ view }, "", hash);
+    setFolderKey(folderSlug(folder));
+    setSelectionMode(false);
+    setSelectedPhotos([]);
+    window.scrollTo({ top: 0 });
+  };
+  const folderItems = (folder: Folder) => sectionMedia.filter((item) => item.folderId === folder.id);
+  const folderCount = (folder: Folder) => {
+    const count = folderItems(folder).length;
+    return view === "films"
+      ? `${count} ${count === 1 ? "film" : "films"}`
+      : view === "raw"
+        ? `${count} ${count === 1 ? "file" : "files"}`
+        : `${count} ${count === 1 ? "photo" : "photos"}`;
+  };
+  // The folder's own cover, or its background film / first photo.
+  const folderCover = (folder: Folder) => {
+    if (folder.coverUrl)
+      return {
+        src: folder.coverUrl,
+        style: {
+          objectPosition: folder.coverPosition,
+          ...(folder.coverZoom && folder.coverZoom > 1
+            ? { transform: `scale(${folder.coverZoom})`, transformOrigin: folder.coverPosition || "50% 50%" }
+            : {}),
+        } as CSSProperties,
+      };
+    const items = folderItems(folder);
+    const film = items.find((item) => item.id === folder.featuredVideoId && item.type === "video") || items.find((item) => item.type === "video");
+    const photo = items.find((item) => item.type === "photo");
+    const src =
+      view === "films" || !photo
+        ? film?.posterUrl || (film?.playbackId ? `https://image.mux.com/${film.playbackId}/thumbnail.webp?time=0&width=900&fit_mode=smartcrop` : undefined)
+        : photo.url || undefined;
+    return src ? { src, style: undefined } : null;
+  };
+  const folderGrid = (
+    <section
+      // Up to four folders fill the screen (one row, or 2×2); more fall back to a scrolling grid.
+      className={`folder-grid${sectionFolders.length <= 4 ? " is-fill" : ""}`}
+      aria-label="Folders"
+      style={{
+        "--folder-columns": sectionFolders.length === 4 ? 2 : Math.min(sectionFolders.length, 3),
+        "--folder-rows": sectionFolders.length === 4 ? 2 : 1,
+      } as CSSProperties}
+    >
+      {sectionFolders.map((folder) => {
+        const cover = folderCover(folder);
+        return (
+          <button key={folder.id} className="folder-card" onClick={() => openFolder(folder)}>
+            {cover && <img src={cover.src} style={cover.style} alt="" />}
+            <span className="folder-card-shade" />
+            <span className="folder-card-copy">
+              <strong>{folder.name}</strong>
+              <small>{folderCount(folder)}</small>
+            </span>
+          </button>
+        );
+      })}
+    </section>
+  );
+  const folderTabs = (className: string) =>
+    openedFolder && (
+      <nav className={className} aria-label="Folders">
+        {sectionFolders.map((folder) => (
+          <button
+            key={folder.id}
+            className={folder.id === openedFolder.id ? "is-active" : ""}
+            aria-current={folder.id === openedFolder.id ? "page" : undefined}
+            onClick={() => folder.id !== openedFolder.id && openFolder(folder, true)}
+          >
+            {folder.name}
+          </button>
+        ))}
+      </nav>
+    );
+  const folderCrumb = openedFolder && <em className="folder-crumb">{openedFolder.name}</em>;
   const backHome = () => {
     if (window.location.hash) window.history.back();
     else setView("home");
@@ -652,26 +775,29 @@ export default function CoupleGallery() {
         {downloadToast}{omniFonts}
         <DynamicHeader names={names} back={backHome} business={business} />
         <section className="photo-utility-bar" aria-label="Raw materials actions">
-          <span><Icon name="raw" /> Raw materials</span>
+          <span><Icon name="raw" /> Raw materials{folderCrumb}</span>
           <div className="photo-page-actions">
             <a
               className="page-download-all"
               href={downloadUrl("raw")}
               onClick={(event) => void startDownload(event, downloadUrl("raw"), mobileDownloadUrl("raw"))}
             >
-              <Icon name="download" /> {downloadLabel("Download all raw")}
+              <Icon name="download" /> {downloadLabel(sectionDownload("Download all raw"))}
             </a>
           </div>
         </section>
-        <JustifiedPhotoGrid
-          photos={rawMedia}
-          names={names}
-          openPhoto={openRawItem}
-          selectionMode={false}
-          selectedPhotos={[]}
-          togglePhoto={() => undefined}
-          savePhoto={savePhotoToDevice}
-        />
+        {folderTabs("folder-tabs")}
+        {showFolders ? folderGrid : (
+          <JustifiedPhotoGrid
+            photos={rawMedia}
+            names={names}
+            openPhoto={openRawItem}
+            selectionMode={false}
+            selectedPhotos={[]}
+            togglePhoto={() => undefined}
+            savePhoto={savePhotoToDevice}
+          />
+        )}
         {lightbox}
         {activeRawFilm?.playbackId && (
           <FilmPlayer
@@ -693,9 +819,9 @@ export default function CoupleGallery() {
         {downloadToast}{omniFonts}
         <DynamicHeader names={names} back={backHome} business={business} />
         <section className="photo-utility-bar" aria-label="Photography actions">
-          <span><Icon name="photo" /> Photography</span>
+          <span><Icon name="photo" /> Photography{folderCrumb}</span>
           <div className="photo-page-actions">
-            <button
+            {!showFolders && <button
               className={selectionMode ? "is-active" : ""}
               onClick={() => {
                 setSelectionMode((current) => !current);
@@ -703,17 +829,18 @@ export default function CoupleGallery() {
               }}
             >
               <Icon name="select" /> {selectionMode ? "Cancel selection" : "Select photos"}
-            </button>
+            </button>}
             <a
               className="page-download-all"
               href={downloadUrl("photos")}
               onClick={(event) => void startDownload(event, downloadUrl("photos"), mobileDownloadUrl("photos"))}
             >
-              <Icon name="download" /> {downloadLabel("Download all photos")}
+              <Icon name="download" /> {downloadLabel(sectionDownload("Download all photos"))}
             </a>
           </div>
         </section>
-        <JustifiedPhotoGrid
+        {folderTabs("folder-tabs")}
+        {showFolders ? folderGrid : <JustifiedPhotoGrid
           photos={photos}
           names={names}
           openPhoto={openPhoto}
@@ -727,7 +854,7 @@ export default function CoupleGallery() {
             )
           }
           savePhoto={savePhotoToDevice}
-        />
+        />}
         {selectionMode && selectedPhotos.length > 0 && (
           <aside className="selection-tray">
             <span>{selectedPhotos.length} selected</span>
@@ -758,6 +885,7 @@ export default function CoupleGallery() {
         {downloadToast}{omniFonts}
         {featuredFilm?.playbackId && (
           <MuxPlayer
+            key={featuredFilm.id}
             className="rzf-background"
             playbackId={featuredFilm.playbackId}
             defaultHiddenCaptions
@@ -791,8 +919,8 @@ export default function CoupleGallery() {
               className="rzf-circle"
               href={downloadUrl("videos")}
               onClick={(event) => void startDownload(event, downloadUrl("videos"), mobileDownloadUrl("videos"))}
-              aria-label="Download all films"
-              title="Download all films"
+              aria-label={sectionDownload("Download all films")}
+              title={sectionDownload("Download all films")}
             >
               <FilmIcon name="cloud" />
             </a>
@@ -802,14 +930,31 @@ export default function CoupleGallery() {
           </div>
         </header>
         <section className="rzf-copy">
+          {folderTabs("rzf-folders")}
           <h1>{names}</h1>
-          <button className="rzf-play-all" onClick={() => openFilm(0)}>
-            <FilmIcon name="playCircle" /> PLAY ALL
-          </button>
+          {!showFolders && (
+            <button className="rzf-play-all" onClick={() => openFilm(0)}>
+              <FilmIcon name="playCircle" /> PLAY ALL
+            </button>
+          )}
         </section>
         <div className="rzf-rail-wrap">
           <section className="rzf-rail" ref={filmRail}>
-            {films.map((film, index) => (
+            {showFolders ? sectionFolders.map((folder) => {
+              const cover = folderCover(folder);
+              return (
+                <article key={folder.id} className="rzf-card is-folder">
+                  <button onClick={() => openFolder(folder)} aria-label={`Open ${folder.name}`}>
+                    {cover && <img src={cover.src} style={cover.style} alt="" />}
+                    <span className="rzf-card-shade" />
+                    <span className="rzf-card-copy">
+                      <strong>{folder.name}</strong>
+                      <small>{folderCount(folder).toUpperCase()}</small>
+                    </span>
+                  </button>
+                </article>
+              );
+            }) : films.map((film, index) => (
               <article
                 key={film.id}
                 className="rzf-card"
@@ -843,7 +988,7 @@ export default function CoupleGallery() {
               </article>
             ))}
           </section>
-          {films.length > 3 && (
+          {(showFolders ? sectionFolders.length : films.length) > 3 && (
             <button
               className="rzf-next"
               aria-label="More films"

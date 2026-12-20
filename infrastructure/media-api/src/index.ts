@@ -154,8 +154,14 @@ function galleryReferences(
   const videoSources = new Set<string>();
   const sourceWithReferencedAsset = new Set<string>();
   for (const { value: gallery } of galleries) {
-    for (const field of ["computerCoverUrl", "phoneCoverUrl", "shareImageUrl"]) {
-      const value = gallery[field];
+    const folderCovers = Array.isArray(gallery.folders)
+      ? gallery.folders.map((folder: Record<string, any>) => ({ coverUrl: folder?.coverUrl }))
+      : [];
+    for (const [owner, field] of [
+      ...["computerCoverUrl", "phoneCoverUrl", "shareImageUrl"].map((field) => [gallery, field] as const),
+      ...folderCovers.map((folder: Record<string, any>) => [folder, "coverUrl"] as const),
+    ]) {
+      const value = owner[field];
       if (typeof value !== "string") continue;
       try {
         const marker = "/media/";
@@ -323,10 +329,12 @@ async function galleryArchive(
   selection: Selection,
   selectedIds?: Set<string>,
   headOnly = false,
+  folder?: string,
 ) {
   const media = (gallery.media || []).filter(
     (item: Record<string, any>) =>
       storedInGallery(item.originalKey, gallery, slug) &&
+      (!folder || item.folderId === folder) &&
       (!selectedIds?.size || selectedIds.has(String(item.id))) &&
       inSelection(item, selection),
   );
@@ -440,15 +448,17 @@ function mobileDownloadsPage(
   slug: string,
   selection: Selection,
   selectedIds?: Set<string>,
+  folder?: string,
 ) {
   const media = (gallery.media || []).filter(
     (item: Record<string, any>) =>
       storedInGallery(item.originalKey, gallery, slug) &&
+      (!folder || item.folderId === folder) &&
       (!selectedIds?.size || selectedIds.has(String(item.id))) &&
       inSelection(item, selection),
   );
   const names = galleryName(gallery);
-  const archiveHref = `/api/galleries/${encodeURIComponent(slug)}/download?type=${selection}${selectedIds?.size ? `&ids=${encodeURIComponent([...selectedIds].join(","))}` : ""}`;
+  const archiveHref = `/api/galleries/${encodeURIComponent(slug)}/download?type=${selection}${selectedIds?.size ? `&ids=${encodeURIComponent([...selectedIds].join(","))}` : ""}${folder ? `&folder=${encodeURIComponent(folder)}` : ""}`;
   return new Response(
     renderDownloadsPage({
       names,
@@ -761,6 +771,14 @@ export default {
         }
         const media = Array.isArray(gallery.media) ? gallery.media : [];
         if (!media.length) issues.push("Add at least one photo or film");
+        const folders: Record<string, any>[] = Array.isArray(gallery.folders) ? gallery.folders : [];
+        if (folders.length) {
+          const folderIds = new Set(folders.map((folder) => folder.id));
+          if (folders.length < 2) issues.push("Folders need at least two folders");
+          if (folders.some((folder) => !String(folder.name || "").trim())) issues.push("Name every folder");
+          const unsorted = media.filter((item: any) => !folderIds.has(item.folderId)).length;
+          if (unsorted) issues.push(`${unsorted} ${unsorted === 1 ? "file is" : "files are"} not in a folder`);
+        }
         if (!gallery.computerCoverUrl && !media.some((item: any) => item.url || item.posterUrl))
           issues.push("Choose or upload a computer cover");
         if (!gallery.phoneCoverUrl && !media.some((item: any) => item.url || item.posterUrl))
@@ -830,6 +848,7 @@ export default {
           selection as Selection,
           selectedIds,
           request.method === "HEAD",
+          url.searchParams.get("folder") || undefined,
         );
         if (archive) {
           archive.headers.set("Access-Control-Allow-Origin", origin);
@@ -857,6 +876,7 @@ export default {
           new Set(
             (url.searchParams.get("ids") || "").split(",").filter(Boolean).slice(0, 500),
           ),
+          url.searchParams.get("folder") || undefined,
         );
       }
       if (

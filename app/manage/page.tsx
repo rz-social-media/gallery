@@ -24,6 +24,17 @@ type Media = {
   crc32?: number;
   size?: number;
   raw?: boolean;
+  folderId?: string;
+};
+// Optional sub-folders (DAY 1, DAY 2…), one list for films, photos and raw.
+// Once a gallery has folders it has at least two, and every file is in one.
+type Folder = {
+  id: string;
+  name: string;
+  coverUrl?: string;
+  coverPosition?: string;
+  coverZoom?: number;
+  featuredVideoId?: string;
 };
 type QueueItem = {
   id: string;
@@ -61,6 +72,7 @@ type Gallery = {
   // Links this gallery had before; its files stay in their storage folders.
   formerSlugs?: string[];
   featuredVideoId?: string;
+  folders?: Folder[];
   media: Media[];
 };
 const blank = (): Gallery => ({
@@ -96,6 +108,16 @@ const titleSlug = (title: string) => {
 };
 const gallerySlug = (g: Gallery) =>
   g.slug || (isBusiness(g) ? titleSlug(g.title || "") : slugify(`${g.partnerOne}-${g.partnerTwo}`));
+// Why a gallery with folders can't be published yet, if anything.
+function folderIssue(g: Gallery) {
+  const folders = g.folders || [];
+  if (!folders.length) return "";
+  if (folders.length < 2) return "Folders need at least two folders";
+  if (folders.some((folder) => !folder.name.trim())) return "Name every folder";
+  const ids = new Set(folders.map((folder) => folder.id)),
+    unsorted = g.media.filter((item) => !ids.has(item.folderId || "")).length;
+  return unsorted ? `${unsorted} ${unsorted === 1 ? "file is" : "files are"} not in a folder yet` : "";
+}
 const brandQuery = (g: Gallery) => (isBusiness(g) ? "&brand=omni" : "");
 
 export default function Manager() {
@@ -311,6 +333,8 @@ export default function Manager() {
   async function save(g: Gallery, published: boolean) {
     const slug = gallerySlug(g);
     if (!slug) return setNotice(isBusiness(g) ? "Add the gallery name first" : "Add both names first");
+    const folderProblem = published && folderIssue(g);
+    if (folderProblem) return setNotice(folderProblem);
     setBusy(true);
     setNotice("");
     try {
@@ -658,6 +682,9 @@ function Editor({
     [coverFor, setCoverFor] = useState<string | null>(null),
     [coverUploading, setCoverUploading] = useState(false),
     [coverSource, setCoverSource] = useState<"frames" | "photos">("frames"),
+    [folderView, setFolderView] = useState("all"),
+    [renamingFolder, setRenamingFolder] = useState<string | null>(null),
+    [folderDropId, setFolderDropId] = useState<string | null>(null),
     [coverDraft, setCoverDraft] = useState<{ url: string; position: string; zoom: number } | null>(null),
     [galleryFraming, setGalleryFraming] = useState<{ field: "computerCoverUrl" | "phoneCoverUrl"; url: string; saveUrl?: string; position: string; zoom: number } | null>(null),
     [galleryCoverFor, setGalleryCoverFor] = useState<
@@ -802,9 +829,206 @@ function Editor({
   }, [gallery.publishPending, pendingFilms, readyFilms]);
   const set = (k: keyof Gallery, v: any) => change({ ...gallery, [k]: v });
   const business = isBusiness(gallery);
-  const rawMedia = gallery.media.filter((item) => item.raw);
-  const photoIds = gallery.media.filter((item) => item.type === "photo" && !item.raw).map((item) => item.id),
+  const folders = gallery.folders || [],
+    folderMode = folders.length > 0,
+    folderIdSet = new Set(folders.map((folder) => folder.id)),
+    isUnsorted = (item: Media) => folderMode && !folderIdSet.has(item.folderId || ""),
+    unsorted = gallery.media.filter(isUnsorted),
+    openFolder = folders.find((folder) => folder.id === folderView),
+    shownView = !folderMode ? "all" : openFolder ? openFolder.id : folderView === "unsorted" && unsorted.length ? "unsorted" : "all",
+    // The grids below show the open folder only.
+    inView = (item: Media) =>
+      shownView === "all" || (shownView === "unsorted" ? isUnsorted(item) : item.folderId === shownView),
+    folderOf = (item: Media) => folders.find((folder) => folder.id === item.folderId);
+  const rawMedia = gallery.media.filter((item) => item.raw && inView(item));
+  const photoIds = gallery.media.filter((item) => item.type === "photo" && !item.raw && inView(item)).map((item) => item.id),
     rawIds = rawMedia.map((item) => item.id);
+  const commit = (updated: Gallery) => {
+    galleryRef.current = updated;
+    change(updated);
+  };
+  const setFolders = (next: Folder[], media = galleryRef.current.media) =>
+    commit({ ...galleryRef.current, folders: next, media });
+  const newFolderId = () => crypto.randomUUID().slice(0, 8);
+  function startFolders() {
+    const first = { id: newFolderId(), name: "DAY 1" },
+      second = { id: newFolderId(), name: "DAY 2" };
+    // Everything already uploaded starts in the first folder, so nothing is left out.
+    setFolders([first, second], galleryRef.current.media.map((item) => ({ ...item, folderId: first.id })));
+    setFolderView(first.id);
+    setRenamingFolder(first.id);
+  }
+  function addFolder() {
+    const folder = { id: newFolderId(), name: `DAY ${folders.length + 1}` };
+    setFolders([...folders, folder]);
+    setFolderView(folder.id);
+    setRenamingFolder(folder.id);
+  }
+  function renameFolder(id: string, name: string) {
+    setFolders(folders.map((folder) => (folder.id === id ? { ...folder, name } : folder)));
+  }
+  function moveFolder(id: string, step: -1 | 1) {
+    const from = folders.findIndex((folder) => folder.id === id),
+      to = from + step;
+    if (from < 0 || to < 0 || to >= folders.length) return;
+    const next = [...folders];
+    [next[from], next[to]] = [next[to], next[from]];
+    setFolders(next);
+  }
+  function deleteFolder(id: string) {
+    const folder = folders.find((item) => item.id === id);
+    if (!folder) return;
+    const files = gallery.media.filter((item) => item.folderId === id).length;
+    if (folders.length <= 2) {
+      if (!window.confirm(`Remove folders from this gallery?\n\nA gallery needs at least two folders, so deleting “${folder.name}” turns folders off. Every file stays in the gallery, as one list like before.`)) return;
+      setFolders([], galleryRef.current.media.map(({ folderId: _folder, ...item }) => item));
+      setFolderView("all");
+      return;
+    }
+    const target = folders.find((item) => item.id !== id)!;
+    if (!window.confirm(`Delete the folder “${folder.name}”?${files ? `\n\nIts ${files} ${files === 1 ? "file moves" : "files move"} to “${target.name}”. No files are deleted.` : ""}`)) return;
+    setFolders(
+      folders.filter((item) => item.id !== id),
+      galleryRef.current.media.map((item) => (item.folderId === id ? { ...item, folderId: target.id } : item)),
+    );
+    setFolderView(target.id);
+  }
+  function moveToFolder(ids: string[], folderId: string) {
+    if (!ids.length || !folderIdSet.has(folderId)) return;
+    void updateMedia(galleryRef.current.media.map((item) => (ids.includes(item.id) ? { ...item, folderId } : item)));
+    setPicked((current) => current.filter((id) => !ids.includes(id)));
+  }
+  const folderCounts = (folder: Folder) => {
+    const items = gallery.media.filter((item) => item.folderId === folder.id);
+    return {
+      total: items.length,
+      photos: items.filter((item) => item.type === "photo").length,
+      films: items.filter((item) => item.type === "video").length,
+    };
+  };
+  const folderChips = (
+    <div className="gm-folder-chips" role="tablist" aria-label="Folders">
+      <button role="tab" aria-selected={shownView === "all"} className={shownView === "all" ? "active" : ""} onClick={() => setFolderView("all")}>
+        All <b>{gallery.media.length}</b>
+      </button>
+      {folders.map((folder) =>
+        renamingFolder === folder.id ? (
+          <input
+            key={folder.id}
+            className="gm-folder-rename"
+            aria-label="Folder name"
+            autoFocus
+            value={folder.name}
+            onFocus={(event) => event.currentTarget.select()}
+            onChange={(event) => renameFolder(folder.id, event.target.value)}
+            onBlur={() => setRenamingFolder(null)}
+            onKeyDown={(event) => {
+              if (event.key === "Enter" || event.key === "Escape") setRenamingFolder(null);
+            }}
+          />
+        ) : (
+          <button
+            key={folder.id}
+            role="tab"
+            aria-selected={shownView === folder.id}
+            className={[shownView === folder.id && "active", folderDropId === folder.id && "is-drop-target", !folder.name.trim() && "is-unnamed"].filter(Boolean).join(" ")}
+            title="Double-click to rename · Drop files here to move them"
+            onClick={() => setFolderView(folder.id)}
+            onDoubleClick={() => setRenamingFolder(folder.id)}
+            onDragOver={(event) => {
+              if (!draggedMediaIds.length) return;
+              event.preventDefault();
+              setFolderDropId(folder.id);
+            }}
+            onDragLeave={() => setFolderDropId(null)}
+            onDrop={(event) => {
+              event.preventDefault();
+              moveToFolder(draggedMediaIds, folder.id);
+              setDraggedMediaIds([]);
+              setDropTargetId(null);
+              setFolderDropId(null);
+            }}
+          >
+            <GmIcon name="folder" /> {folder.name || "Untitled"} <b>{folderCounts(folder).total}</b>
+          </button>
+        ),
+      )}
+      {unsorted.length > 0 && (
+        <button role="tab" aria-selected={shownView === "unsorted"} className={`is-unsorted ${shownView === "unsorted" ? "active" : ""}`} onClick={() => setFolderView("unsorted")}>
+          Not in a folder <b>{unsorted.length}</b>
+        </button>
+      )}
+      <button className="gm-folder-add" onClick={addFolder}><GmIcon name="plus" /> Add folder</button>
+    </div>
+  );
+  const folderAlert = unsorted.length > 0 && (
+    <div className="gm-folder-alert" role="alert">
+      <strong>{unsorted.length} {unsorted.length === 1 ? "file is" : "files are"} not in a folder</strong>
+      <span>Every file must be in a folder before you publish. Select them and use “Move to folder”, or drag them onto a folder.</span>
+      {shownView !== "unsorted" && <button onClick={() => setFolderView("unsorted")}>Show them</button>}
+    </div>
+  );
+  const folderPanel = (
+    <section className={`gm-folders ${folderMode ? "is-on" : ""}`}>
+      {!folderMode ? (
+        <div className="gm-folders-off">
+          <div>
+            <strong><GmIcon name="folder" /> Folders</strong>
+            <span>Optional · Split the gallery into folders such as DAY 1, DAY 2, DAY 3. Your client opens a folder, then sees its photos and films.</span>
+          </div>
+          <button className="gm-ghost" onClick={startFolders}><GmIcon name="plus" /> Split into folders</button>
+        </div>
+      ) : (
+        <>
+          <div className="gm-folders-head">
+            <small>Folders</small>
+            {openFolder && (
+              <div className="gm-folder-tools">
+                <button onClick={() => setRenamingFolder(openFolder.id)}>Rename</button>
+                <button disabled={folders[0]?.id === openFolder.id} onClick={() => moveFolder(openFolder.id, -1)} aria-label="Move folder left">←</button>
+                <button disabled={folders[folders.length - 1]?.id === openFolder.id} onClick={() => moveFolder(openFolder.id, 1)} aria-label="Move folder right">→</button>
+                <button className="is-danger" onClick={() => deleteFolder(openFolder.id)}>Delete folder</button>
+              </div>
+            )}
+          </div>
+          {folderChips}
+          {folderAlert}
+          {openFolder && (() => {
+            const counts = folderCounts(openFolder),
+              folderFilms = gallery.media.filter((item) => item.folderId === openFolder.id && item.type === "video" && !item.raw),
+              background = folderFilms.find((item) => item.id === openFolder.featuredVideoId) || folderFilms[0],
+              automatic = background?.posterUrl || (background?.playbackId ? `https://image.mux.com/${background.playbackId}/thumbnail.webp?time=0&width=480&fit_mode=smartcrop` : undefined) ||
+                gallery.media.find((item) => item.folderId === openFolder.id && item.type === "photo")?.url;
+            return (
+              <div className="gm-folder-card">
+                <div className="gm-folder-card-preview">
+                  {(openFolder.coverUrl || automatic) && (
+                    <img src={openFolder.coverUrl || automatic} alt="" style={openFolder.coverUrl ? framed(openFolder.coverPosition, openFolder.coverZoom) : undefined} />
+                  )}
+                  <span>{openFolder.name || "Untitled"}</span>
+                </div>
+                <div className="gm-folder-card-copy">
+                  <small>Folder card · what your client clicks</small>
+                  <strong>{counts.photos} {counts.photos === 1 ? "photo" : "photos"} · {counts.films} {counts.films === 1 ? "film" : "films"}</strong>
+                  <span>{background ? <>Background film: {background.title || background.filename}</> : "Add a film to give this folder a background film"}</span>
+                  <div>
+                    <button onClick={() => { setCoverDraft(null); setCoverFor(`folder:${openFolder.id}`); }}>
+                      {openFolder.coverUrl ? "Change cover" : "Choose cover"}
+                    </button>
+                    {openFolder.coverUrl && (
+                      <button onClick={() => { setCoverDraft({ url: openFolder.coverUrl!, position: openFolder.coverPosition || "50% 50%", zoom: openFolder.coverZoom || 1 }); setCoverFor(`folder:${openFolder.id}`); }}>
+                        Adjust position
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+        </>
+      )}
+    </section>
+  );
   const pickedBar = (scope: string[]) => {
     const count = picked.filter((id) => scope.includes(id)).length;
     return count ? (
@@ -813,6 +1037,19 @@ function Editor({
         <span>Drag any of them to move the group</span>
         <button onClick={() => movePickedToEdge("start", scope)}>Move to start</button>
         <button onClick={() => movePickedToEdge("end", scope)}>Move to end</button>
+        {folderMode && (
+          <select
+            className="gm-move-folder"
+            value=""
+            aria-label="Move to folder"
+            onChange={(event) => moveToFolder(picked.filter((id) => scope.includes(id)), event.target.value)}
+          >
+            <option value="">Move to folder…</option>
+            {folders.map((folder) => (
+              <option key={folder.id} value={folder.id}>{folder.name || "Untitled"}</option>
+            ))}
+          </select>
+        )}
         <button onClick={() => setPicked([])}>Clear</button>
       </div>
     ) : null;
@@ -1086,6 +1323,21 @@ function Editor({
     }
   }
   function selectVideoCover(videoId: string, posterUrl?: string, posterPosition?: string, posterZoom?: number) {
+    if (videoId.startsWith("folder:")) {
+      const id = videoId.slice("folder:".length),
+        updated = {
+          ...galleryRef.current,
+          folders: (galleryRef.current.folders || []).map((folder) =>
+            folder.id === id
+              ? { ...folder, coverUrl: posterUrl, coverPosition: posterUrl ? posterPosition : undefined, coverZoom: posterUrl && posterZoom && posterZoom > 1 ? posterZoom : undefined }
+              : folder,
+          ),
+        };
+      setCoverFor(null);
+      setCoverDraft(null);
+      commit(updated);
+      return;
+    }
     const media = galleryRef.current.media.map((item) =>
       item.id === videoId ? { ...item, posterUrl, posterPosition, posterZoom: posterZoom && posterZoom > 1 ? posterZoom : undefined } : item,
     );
@@ -1300,6 +1552,8 @@ function Editor({
     if (uploading || !files.length) return;
     const slug = gallerySlug(gallery);
     if (!slug) return alert(isBusiness(gallery) ? "Add the gallery name first" : "Add both names first");
+    if (folderMode && !openFolder) return alert("Open a folder first. New files go into the folder that is open.");
+    const folderFlag = openFolder ? { folderId: openFolder.id } : {};
     const isRaw = (index: number) => (Array.isArray(raw) ? Boolean(raw[index]) : raw);
     const accepted = files
       .map((file, index) => ({ file, raw: isRaw(index), retryId: retryIds?.[index] }))
@@ -1369,6 +1623,7 @@ function Editor({
               url: `${API}/media/${webKey}`,
               ...(ratio ? { ratio } : {}),
               ...rawFlag,
+              ...folderFlag,
             },
           ];
           const updated = { ...galleryRef.current, slug, media };
@@ -1403,6 +1658,7 @@ function Editor({
               originalKey,
               posterUrl: `${API}/media/${posterKey}`,
               ...rawFlag,
+              ...folderFlag,
             },
           ];
           const updated = { ...galleryRef.current, slug, media };
@@ -1599,6 +1855,7 @@ function Editor({
               <h2>Photos & films</h2>
             </div>
           </div>
+          {folderPanel}
           <label
             className={`media-dropzone ${dropActive ? "is-active" : ""} ${uploading ? "is-busy" : ""}`}
             onDragEnter={(event) => {
@@ -1618,9 +1875,9 @@ function Editor({
           >
             <GmIcon name="upload" />
             <strong>
-              {uploading ? "Uploading your files…" : "Drop photos & films here"}
+              {uploading ? "Uploading your files…" : folderMode && !openFolder ? "Open a folder to add files" : openFolder ? `Drop photos & films into ${openFolder.name || "this folder"}` : "Drop photos & films here"}
             </strong>
-            <span>{uploading ? "You can add more once this batch finishes" : "or click to choose · JPG, PNG, MP4, MOV"}</span>
+            <span>{uploading ? "You can add more once this batch finishes" : folderMode && !openFolder ? "New files go into the folder that is open" : "or click to choose · JPG, PNG, MP4, MOV"}</span>
             <input
               hidden
               multiple
@@ -1704,7 +1961,7 @@ function Editor({
             <div>
               <small>Photography</small>
               <strong>
-                {gallery.media.filter((item) => item.type === "photo" && !item.raw).length} photos
+                {photoIds.length} photos
               </strong>
             </div>
             <span>Drag to reorder · ⌘-click or drag a box to pick several · First photo is the cover</span>
@@ -1712,7 +1969,7 @@ function Editor({
           {pickedBar(photoIds)}
           <div className="gm-photos">
             {gallery.media
-              .filter((x) => x.type === "photo" && !x.raw)
+              .filter((x) => x.type === "photo" && !x.raw && inView(x))
               .map((p, i) => (
                 <figure
                   key={p.id}
@@ -1721,7 +1978,8 @@ function Editor({
                   title="Drag to reorder · ⌘-click to pick several"
                 >
                   <img src={p.url} />
-                  {i === 0 && <span>Cover</span>}
+                  {i === 0 && shownView === "all" && <span>Cover</span>}
+                  {shownView === "all" && folderOf(p) && <em className="gm-folder-tag">{folderOf(p)!.name}</em>}
                   <b className="media-ready-badge">Ready</b>
                   <button
                     onClick={() =>
@@ -1742,13 +2000,13 @@ function Editor({
             <div>
               <small>Films</small>
               <strong>
-                {gallery.media.filter((item) => item.type === "video" && !item.raw).length} films
+                {gallery.media.filter((item) => item.type === "video" && !item.raw && inView(item)).length} films
               </strong>
             </div>
             <span>Every film includes a cover</span>
           </div>
           {gallery.media
-            .filter((x) => x.type === "video" && !x.raw)
+            .filter((x) => x.type === "video" && !x.raw && inView(x))
             .map((v) => (
               <div
                 className={`film ${v.assetId && !v.playbackId ? "is-processing" : ""}`}
@@ -1787,6 +2045,21 @@ function Editor({
                     }}
                     onBlur={() => void persist(galleryRef.current)}
                   />
+                  {folderMode && (
+                    <label className={`film-folder ${isUnsorted(v) ? "is-unsorted" : ""}`}>
+                      <GmIcon name="folder" />
+                      <select
+                        aria-label="Folder"
+                        value={folderIdSet.has(v.folderId || "") ? v.folderId : ""}
+                        onChange={(event) => moveToFolder([v.id], event.target.value)}
+                      >
+                        {isUnsorted(v) && <option value="">Choose a folder</option>}
+                        {folders.map((folder) => (
+                          <option key={folder.id} value={folder.id}>{folder.name || "Untitled"}</option>
+                        ))}
+                      </select>
+                    </label>
+                  )}
                   <small className={`media-status ${v.playbackId ? "is-ready" : v.assetId ? "is-processing" : "is-uploaded"}`}>
                     {v.playbackId ? "Ready" : v.assetId ? (videoStates[v.id] || "Processing") : "Uploaded · waiting for publish"}
                   </small>
@@ -1803,17 +2076,28 @@ function Editor({
                   )}
                 </div>
                 <div className="film-actions">
-                  <button
-                    className={gallery.featuredVideoId === v.id || (!gallery.featuredVideoId && gallery.media.filter((item) => item.type === "video" && !item.raw)[0]?.id === v.id) ? "is-featured-film" : ""}
-                    onClick={() => {
-                      const updated = { ...galleryRef.current, featuredVideoId: v.id };
-                      galleryRef.current = updated;
-                      change(updated);
-                      void persist(updated);
-                    }}
-                  >
-                    {gallery.featuredVideoId === v.id || (!gallery.featuredVideoId && gallery.media.filter((item) => item.type === "video" && !item.raw)[0]?.id === v.id) ? "Background film ✓" : "Set as background"}
-                  </button>
+                  {(() => {
+                    // With folders, each folder has its own background film.
+                    const folder = folderOf(v),
+                      siblings = gallery.media.filter((item) => item.type === "video" && !item.raw && (!folder || item.folderId === folder.id)),
+                      chosen = folder ? folder.featuredVideoId : gallery.featuredVideoId,
+                      featured = chosen === v.id || ((!chosen || !siblings.some((item) => item.id === chosen)) && siblings[0]?.id === v.id);
+                    return (
+                      <button
+                        className={featured ? "is-featured-film" : ""}
+                        onClick={() => {
+                          const updated = folder
+                            ? { ...galleryRef.current, folders: folders.map((item) => (item.id === folder.id ? { ...item, featuredVideoId: v.id } : item)) }
+                            : { ...galleryRef.current, featuredVideoId: v.id };
+                          galleryRef.current = updated;
+                          change(updated);
+                          void persist(updated);
+                        }}
+                      >
+                        {featured ? (folder ? `Background of ${folder.name} ✓` : "Background film ✓") : "Set as background"}
+                      </button>
+                    );
+                  })()}
                   {v.posterUrl && (
                     <button
                       onClick={() => {
@@ -1856,6 +2140,7 @@ function Editor({
                 <p>Photos and videos together in one gallery. The client only sees this section once you add files.</p>
               </div>
             </div>
+            {folderMode && <div className="gm-folders is-on is-compact">{folderChips}</div>}
             <label
               className={`media-dropzone ${rawDropActive ? "is-active" : ""} ${uploading ? "is-busy" : ""}`}
               onDragEnter={(event) => {
@@ -1874,7 +2159,7 @@ function Editor({
               }}
             >
               <GmIcon name="upload" />
-              <strong>{uploading ? "Uploading your files…" : "Drop raw photos & videos here"}</strong>
+              <strong>{uploading ? "Uploading your files…" : folderMode && !openFolder ? "Open a folder to add files" : openFolder ? `Drop raw files into ${openFolder.name || "this folder"}` : "Drop raw photos & videos here"}</strong>
               <span>{uploading ? "You can add more once this batch finishes" : "or click to choose · JPG, PNG, MP4, MOV"}</span>
               <input
                 hidden
@@ -1913,6 +2198,7 @@ function Editor({
                 >
                   <img src={item.type === "photo" ? item.url : item.posterUrl} alt="" />
                   {item.type === "video" && <span>Video</span>}
+                  {shownView === "all" && folderOf(item) && <em className="gm-folder-tag">{folderOf(item)!.name}</em>}
                   <b className="media-ready-badge">
                     {item.type === "photo" || item.playbackId ? "Ready" : item.assetId ? "Processing" : "Uploaded"}
                   </b>
@@ -1984,7 +2270,7 @@ function Editor({
             <section className="cover-framing" onClick={(event) => event.stopPropagation()}>
               <div>
                 <div>
-                  <small>Film cover</small>
+                  <small>{coverFor.startsWith("folder:") ? "Folder cover" : "Film cover"}</small>
                   <h2>Position the photograph</h2>
                 </div>
                 <button aria-label="Close" onClick={() => setCoverFor(null)}><GmIcon name="close" /></button>
@@ -2010,7 +2296,11 @@ function Editor({
           </div>
         )}
         {coverFor && !coverDraft && (() => {
-          const film = gallery.media.find((item) => item.id === coverFor),
+          const coverFolder = coverFor.startsWith("folder:") ? folders.find((folder) => `folder:${folder.id}` === coverFor) : undefined,
+            folderFilms = coverFolder ? gallery.media.filter((item) => item.folderId === coverFolder.id && item.type === "video" && item.playbackId) : [],
+            film = coverFolder
+              ? folderFilms.find((item) => item.id === coverFolder.featuredVideoId) || folderFilms[0]
+              : gallery.media.find((item) => item.id === coverFor),
             photos = gallery.media.filter((item) => item.type === "photo" && item.url),
             source = film?.playbackId ? coverSource : "photos";
           return (
@@ -2018,7 +2308,7 @@ function Editor({
               <section className="film-cover-picker" onClick={(event) => event.stopPropagation()}>
                 <div>
                   <div>
-                    <small>Film cover</small>
+                    <small>{coverFolder ? `${coverFolder.name} · folder cover` : "Film cover"}</small>
                     <h2>{source === "frames" ? "Choose a frame" : "Choose a photograph"}</h2>
                   </div>
                   <button aria-label="Close" onClick={() => setCoverFor(null)}><GmIcon name="close" /></button>
@@ -2065,7 +2355,7 @@ function Editor({
                   className="automatic-cover"
                   onClick={() => selectVideoCover(coverFor)}
                 >
-                  Use automatic film thumbnail
+                  {coverFolder ? "Use automatic cover" : "Use automatic film thumbnail"}
                 </button>
               </section>
             </div>
@@ -2581,6 +2871,7 @@ async function createFallbackVideoPoster() {
 
 const gmIcons = {
   plus: "M12 5v14M5 12h14",
+  folder: "M3 7.5A1.5 1.5 0 0 1 4.5 6h4.4l1.8 2h8.8A1.5 1.5 0 0 1 21 9.5v8a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 3 17.5z",
   trash: "M4 7h16M9 7V4h6v3m3 0-1 13H7L6 7m4 4v5m4-5v5",
   link: "M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1",
   eye: "M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12zm10 3a3 3 0 1 0 0-6 3 3 0 0 0 0 6z",
