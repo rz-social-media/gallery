@@ -2003,7 +2003,13 @@ function Editor({
                 {gallery.media.filter((item) => item.type === "video" && !item.raw && inView(item)).length} films
               </strong>
             </div>
-            <span>Every film includes a cover</span>
+            <span>
+              {folderMode
+                ? openFolder
+                  ? `Background here = the film that plays inside ${openFolder.name || "this folder"}`
+                  : "Background here = the Films page before choosing a folder"
+                : "Every film includes a cover"}
+            </span>
           </div>
           {gallery.media
             .filter((x) => x.type === "video" && !x.raw && inView(x))
@@ -2077,8 +2083,9 @@ function Editor({
                 </div>
                 <div className="film-actions">
                   {(() => {
-                    // With folders, each folder has its own background film.
-                    const folder = folderOf(v),
+                    // With folders: inside a folder chip the button sets that folder's background;
+                    // under "All" it sets the main Films page background (shown before a folder is opened).
+                    const folder = openFolder && folderOf(v)?.id === openFolder.id ? openFolder : undefined,
                       siblings = gallery.media.filter((item) => item.type === "video" && !item.raw && (!folder || item.folderId === folder.id)),
                       chosen = folder ? folder.featuredVideoId : gallery.featuredVideoId,
                       featured = chosen === v.id || ((!chosen || !siblings.some((item) => item.id === chosen)) && siblings[0]?.id === v.id);
@@ -2094,7 +2101,11 @@ function Editor({
                           void persist(updated);
                         }}
                       >
-                        {featured ? (folder ? `Background of ${folder.name} ✓` : "Background film ✓") : "Set as background"}
+                        {folder
+                          ? featured ? `Background of ${folder.name} ✓` : `Set as ${folder.name} background`
+                          : folderMode
+                            ? featured ? "Main background ✓" : "Set as main background"
+                            : featured ? "Background film ✓" : "Set as background"}
                       </button>
                     );
                   })()}
