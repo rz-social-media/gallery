@@ -4757,3 +4757,35 @@ main.is-omni :is(h1, h2, h3, p, small, strong, span, button, a, em, i) {
   .folder-grid.is-fill .folder-card-copy strong { font-size: clamp(2rem, 3.2vw, 3.6rem); }
   .folder-grid.is-fill .folder-card-copy small { margin-top: .6rem; font-size: .7rem; }
 }
+
+/* ===== Home: flowing layout — tall text never runs under the header, on any screen size ===== */
+.dynamic-home {
+  height: auto;
+  min-height: 100svh;
+  display: flex;
+  flex-direction: column;
+}
+.dynamic-home header { flex: 0 0 auto; }
+.dynamic-home section {
+  position: relative;
+  left: auto;
+  bottom: auto;
+  margin: auto 0 clamp(2.5rem, 10vh, 7rem) clamp(1.4rem, 7vw, 7rem);
+  padding-top: 1rem;
+}
+@media (max-width: 700px) {
+  .dynamic-home section {
+    width: auto;
+    margin: auto 1.2rem calc(4.4rem + env(safe-area-inset-bottom, 0px));
+    padding-top: .5rem;
+  }
+  /* Scale with the smaller of width and height: bigger phones look bigger, short ones compress */
+  .dynamic-home h1 { font-size: clamp(2.9rem, min(18vw, 9.4svh), 4.8rem); margin: clamp(.55rem, 1.8svh, 1.2rem) 0; }
+  .dynamic-home.is-omni h1 { font-size: clamp(2.3rem, min(12.5vw, 7svh), 3.2rem); }
+  .dynamic-home section > small { font-size: clamp(.5rem, 2.6vw, .58rem); }
+  .dynamic-home section > p { font-size: clamp(.8rem, min(4.1vw, 2.25svh), 1rem); line-height: 1.55; margin: .4rem 0; }
+  .dynamic-home section > p.gallery-meta { font-size: clamp(.62rem, 1.7svh, .72rem); }
+  .dynamic-home section > div { margin-top: clamp(.9rem, 2.8svh, 2rem); gap: clamp(.45rem, 1.2svh, .7rem); }
+  .dynamic-home section > div > button { min-height: clamp(3.2rem, 7.4svh, 4.4rem); padding-block: .7rem; }
+  .home-share { bottom: calc(1rem + env(safe-area-inset-bottom, 0px)); }
+}
