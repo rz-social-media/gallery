@@ -398,6 +398,16 @@ export default function Manager() {
     }
     setBusy(false);
   }
+  async function resetStats(gallery: Gallery) {
+    if (!window.confirm(`Reset views, plays and downloads for ${galleryName(gallery)} to 0? Nothing else in the gallery changes. This can't be undone.`))
+      return;
+    try {
+      await call(`/api/analytics/${gallery.slug}`, { method: "DELETE" });
+      setAnalytics((current) => ({ ...current, [gallery.slug]: { view: 0, play: 0, download: 0 } }));
+    } catch (error) {
+      window.alert(error instanceof Error ? error.message : "Could not reset the stats. Try again.");
+    }
+  }
   async function deleteFromDashboard(gallery: Gallery) {
     const names = galleryName(gallery);
     if (
@@ -579,6 +589,9 @@ export default function Manager() {
                       </button>
                       <button onClick={() => { setOpenMenu(null); setCoverGallery(g); }}>
                         <GmIcon name="image" /> Change cover
+                      </button>
+                      <button onClick={() => { setOpenMenu(null); void resetStats(g); }}>
+                        <GmIcon name="eye" /> Reset stats
                       </button>
                       <button
                         className="is-danger"

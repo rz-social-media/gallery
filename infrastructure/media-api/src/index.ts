@@ -548,6 +548,21 @@ export default {
         }
         return json(counts, 200, origin);
       }
+      if (analyticsMatch && request.method === "DELETE") {
+        if (!authorized(request, env))
+          return json({ error: "Unauthorized" }, 401, origin);
+        const slug = safeSlug(analyticsMatch[1]);
+        let removed = 0;
+        let cursor: string | undefined;
+        do {
+          const listed = await env.MEDIA.list({ prefix: `analytics/${slug}/`, cursor });
+          const keys = listed.objects.map((object) => object.key);
+          if (keys.length) await env.MEDIA.delete(keys);
+          removed += keys.length;
+          cursor = listed.truncated ? listed.cursor : undefined;
+        } while (cursor);
+        return json({ ok: true, removed }, 200, origin);
+      }
       const shareMatch = url.pathname.match(/^\/share\/([^/]+)$/);
       if (shareMatch && request.method === "GET") {
         const slug = safeSlug(shareMatch[1]);
